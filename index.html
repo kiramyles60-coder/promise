@@ -292,6 +292,7 @@
   <div class="tabs">
     <button class="tab active" data-tab="new">+ New order</button>
     <button class="tab" data-tab="list">All orders</button>
+    <button class="tab" data-tab="close">Day close</button>
   </div>
 </header>
 
@@ -360,6 +361,32 @@
     <button class="ghost" id="exportBtn">Export all orders as CSV</button>
   </section>
 
+  <!-- DAY CLOSE -->
+  <section id="tab-close" class="hidden">
+    <div class="card">
+      <label style="margin-top:0;">Date</label>
+      <input type="date" id="close-date">
+    </div>
+
+    <div id="closeStatusBanner"></div>
+
+    <div class="card">
+      <div class="order-money" style="justify-content:space-between; font-size:15px;">
+        <div><span>Orders</span><b id="close-count">0</b></div>
+        <div><span>Total sales</span><b id="close-total">₦0</b></div>
+        <div><span>Collected</span><b id="close-paid">₦0</b></div>
+        <div><span>Outstanding</span><b id="close-balance">₦0</b></div>
+      </div>
+    </div>
+
+    <div id="closeOrdersList"></div>
+
+    <button class="primary" id="closeDayBtn">Close day</button>
+
+    <label style="margin-top:24px;">Recent closes</label>
+    <div id="recentCloses"></div>
+  </section>
+
 </main>
 
 <div class="toast" id="toast"></div>
@@ -421,7 +448,9 @@ document.querySelectorAll('.tab').forEach(btn=>{
     const tab = btn.dataset.tab;
     document.getElementById('tab-new').classList.toggle('hidden', tab!=='new');
     document.getElementById('tab-list').classList.toggle('hidden', tab!=='list');
+    document.getElementById('tab-close').classList.toggle('hidden', tab!=='close');
     if(tab==='list') fetchOrders();
+    if(tab==='close') loadDayClose();
     if(tab==='new' && !editingId) clearForm();
   });
 });
@@ -616,7 +645,145 @@ fetchOrders();
 // Refresh whenever the app regains focus (e.g. reopened after being backgrounded)
 window.addEventListener('focus', ()=>{
   if(!document.getElementById('tab-list').classList.contains('hidden')) fetchOrders();
+  if(!document.getElementById('tab-close').classList.contains('hidden')) loadDayClose();
 });
+
+// ---------- DAY CLOSE ----------
+const DAY_CLOSE_URL = `${SUPABASE_URL}/rest/v1/day_closes`;
+
+document.getElementById('close-date').value = new Date().toISOString().slice(0,10);
+
+async function loadDayClose(){
+  const date = document.getElementById('close-date').value || new Date().toISOString().slice(0,10);
+  const banner = document.getElementById('closeStatusBanner');
+  const listEl = document.getElementById('closeOrdersList');
+  const closeBtn = document.getElementById('closeDayBtn');
+  banner.innerHTML = '';
+  listEl.innerHTML = '<div class="empty" style="padding:24px;">Loading...</div>';
+
+  let dayOrders = [];
+  let existingClose = null;
+
+  try{
+    const [ordersRes, closeRes] = await Promise.all([
+      fetch(`${REST_URL}?date=eq.${date}&select=*&order=created_at.asc`, { headers: HEADERS }),
+      fetch(`${DAY_CLOSE_URL}?close_date=eq.${date}&select=*`, { headers: HEADERS })
+    ]);
+    if(!ordersRes.ok) throw new Error('orders fetch failed');
+    if(!closeRes.ok) throw new Error('close fetch failed');
+    dayOrders = await ordersRes.json();
+    const closes = await closeRes.json();
+    existingClose = closes[0] || null;
+  } catch(err){
+    console.error(err);
+    listEl.innerHTML = '<div class="empty" style="padding:24px;">Could not load — check internet connection.</div>';
+    return;
+  }
+
+  const totalSales = dayOrders.reduce((s,o)=>s+(Number(o.total)||0),0);
+  const totalPaid = dayOrders.reduce((s,o)=>s+(Number(o.paid)||0),0);
+  const totalBalance = totalSales - totalPaid;
+
+  document.getElementById('close-count').textContent = dayOrders.length;
+  document.getElementById('close-total').textContent = fmtMoney(totalSales);
+  document.getElementById('close-paid').textContent = fmtMoney(totalPaid);
+  document.getElementById('close-balance').textContent = fmtMoney(totalBalance);
+
+  if(!dayOrders.length){
+    listEl.innerHTML = '<div class="empty" style="padding:24px;">No orders recorded for this date.</div>';
+  } else {
+    listEl.innerHTML = dayOrders.map(o => `
+      <div class="order" data-status="${o.status}" style="padding:12px 14px;">
+        <div class="order-top">
+          <div class="order-name" style="font-size:14px;">${escapeHtml(o.name)}</div>
+          <div class="status-pill" data-s="${o.status}">${o.status}</div>
+        </div>
+        <div class="order-money" style="margin-top:6px;">
+          <div><span>Total</span>${fmtMoney(o.total)}</div>
+          <div><span>Paid</span>${fmtMoney(o.paid)}</div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  if(existingClose){
+    const time = new Date(existingClose.closed_at).toLocaleTimeString('en-NG', {hour:'2-digit', minute:'2-digit'});
+    banner.innerHTML = `<div class="card" style="border-left:4px solid var(--green-ok); text-align:center;">
+      <b style="color:var(--green-ok);">✅ Day already closed at ${time}</b><br>
+      <span style="font-size:12px; color:var(--muted);">Closed total: ${fmtMoney(existingClose.total_sales)} · ${existingClose.order_count} orders</span>
+    </div>`;
+    closeBtn.textContent = 'Already closed';
+    closeBtn.disabled = true;
+  } else {
+    closeBtn.textContent = 'Close day';
+    closeBtn.disabled = dayOrders.length === 0;
+  }
+
+  loadRecentCloses();
+}
+
+document.getElementById('close-date').addEventListener('change', loadDayClose);
+
+document.getElementById('closeDayBtn').addEventListener('click', async ()=>{
+  const date = document.getElementById('close-date').value;
+  const totalSales = Number(document.getElementById('close-total').textContent.replace(/[^0-9.-]/g,''))||0;
+  const totalPaid = Number(document.getElementById('close-paid').textContent.replace(/[^0-9.-]/g,''))||0;
+  const totalBalance = Number(document.getElementById('close-balance').textContent.replace(/[^0-9.-]/g,''))||0;
+  const count = Number(document.getElementById('close-count').textContent)||0;
+
+  if(!confirm(`Close ${date} with ${count} orders and total sales of ${fmtMoney(totalSales)}? This locks in today's summary.`)) return;
+
+  const btn = document.getElementById('closeDayBtn');
+  btn.disabled = true;
+  btn.textContent = 'Closing...';
+
+  try{
+    const res = await fetch(DAY_CLOSE_URL, {
+      method: 'POST',
+      headers: { ...HEADERS, Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        close_date: date,
+        total_sales: totalSales,
+        total_paid: totalPaid,
+        total_balance: totalBalance,
+        order_count: count
+      })
+    });
+    if(!res.ok) throw new Error('close failed: ' + res.status);
+    showToast('Day closed');
+    loadDayClose();
+  } catch(err){
+    console.error(err);
+    showToast('Could not close day — check internet connection');
+    btn.disabled = false;
+    btn.textContent = 'Close day';
+  }
+});
+
+async function loadRecentCloses(){
+  const el = document.getElementById('recentCloses');
+  try{
+    const res = await fetch(`${DAY_CLOSE_URL}?select=*&order=close_date.desc&limit=14`, { headers: HEADERS });
+    if(!res.ok) throw new Error('fetch failed');
+    const closes = await res.json();
+    if(!closes.length){
+      el.innerHTML = '<div class="empty" style="padding:16px; font-size:13px;">No days closed yet.</div>';
+      return;
+    }
+    el.innerHTML = closes.map(c => `
+      <div class="order" style="padding:10px 14px; border-left-color:var(--green-ok);">
+        <div class="order-top">
+          <div class="order-name" style="font-size:14px;">${c.close_date}</div>
+          <div style="font-family:var(--mono); font-size:13px;">${fmtMoney(c.total_sales)}</div>
+        </div>
+        <div style="font-size:11px; color:var(--muted); margin-top:4px;">${c.order_count} orders · collected ${fmtMoney(c.total_paid)}</div>
+      </div>
+    `).join('');
+  } catch(err){
+    console.error(err);
+    el.innerHTML = '<div class="empty" style="padding:16px; font-size:13px;">Could not load history.</div>';
+  }
+}
 </script>
 </body>
 </html>
