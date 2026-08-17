@@ -1,0 +1,17 @@
+name: Keep Supabase Awake
+
+on:
+  schedule:
+    - cron: '0 8 */6 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        run: |
+          curl -s -o /dev/null -w "%{http_code}" \
+          "https://ayuurbekzabionaemtzz.supabase.co/rest/v1/orders?select=id&limit=1" \
+          -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF5dXVyYmVremFiaW9uYWVtdHp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMTc0NzEsImV4cCI6MjA5OTU5MzQ3MX0.8jIJLcBgbmAXJ1kMP5EOh4FBuMEZmvFg0i3ElJM8pbI" \
+          -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF5dXVyYmVremFiaW9uYWVtdHp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMTc0NzEsImV4cCI6MjA5OTU5MzQ3MX0.8jIJLcBgbmAXJ1kMP5EOh4FBuMEZmvFg0i3ElJM8pbI"
