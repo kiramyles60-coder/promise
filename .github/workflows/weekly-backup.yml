@@ -1,0 +1,45 @@
+name: Weekly Order Backup Email
+
+on:
+  schedule:
+    - cron: '0 7 * * 0'
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch orders from Supabase
+        run: |
+          curl -s "https://ayuurbekzabionaemtzz.supabase.co/rest/v1/orders?select=*&order=created_at.asc" \
+          -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF5dXVyYmVremFiaW9uYWVtdHp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMTc0NzEsImV4cCI6MjA5OTU5MzQ3MX0.8jIJLcBgbmAXJ1kMP5EOh4FBuMEZmvFg0i3ElJM8pbI" \
+          -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF5dXVyYmVremFiaW9uYWVtdHp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMTc0NzEsImV4cCI6MjA5OTU5MzQ3MX0.8jIJLcBgbmAXJ1kMP5EOh4FBuMEZmvFg0i3ElJM8pbI" \
+          -o orders.json
+
+      - name: Convert to CSV
+        run: |
+          python3 -c "
+          import json, csv
+          with open('orders.json') as f:
+              data = json.load(f)
+          with open('orderbook_backup.csv', 'w', newline='') as f:
+              if data:
+                  writer = csv.DictWriter(f, fieldnames=data[0].keys())
+                  writer.writeheader()
+                  writer.writerows(data)
+              else:
+                  f.write('No orders found')
+          "
+
+      - name: Email backup
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.GMAIL_ADDRESS }}
+          password: ${{ secrets.GMAIL_APP_PASSWORD }}
+          subject: OrderBook Weekly Backup
+          to: ${{ secrets.GMAIL_ADDRESS }}
+          from: OrderBook Backup
+          body: Attached is your weekly OrderBook orders backup.
+          attachments: orderbook_backup.csv
