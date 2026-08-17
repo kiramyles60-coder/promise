@@ -302,7 +302,8 @@
   <section id="tab-new">
     <div class="card">
       <label>Customer name</label>
-      <input type="text" id="f-name" placeholder="e.g. Jane Doe">
+      <input type="text" id="f-name" list="customerNames" placeholder="e.g. Jane Doe" autocomplete="off">
+      <datalist id="customerNames"></datalist>
 
       <div class="row2">
         <div>
@@ -420,10 +421,26 @@ async function fetchOrders(){
     orders = await res.json();
     setSyncStatus('Synced to cloud', true);
     renderList();
+    buildCustomerList();
   } catch(err){
     console.error(err);
     setSyncStatus('Connection issue — check internet', false);
   }
+}
+
+function buildCustomerList(){
+  // Keep the most recent order per unique customer name for quick lookup/autofill
+  const seen = new Map();
+  orders.forEach(o=>{
+    const key = (o.name||'').trim().toLowerCase();
+    if(!key) return;
+    if(!seen.has(key)) seen.set(key, o); // orders are newest-first, so first hit wins
+  });
+  const dl = document.getElementById('customerNames');
+  dl.innerHTML = Array.from(seen.values())
+    .map(o => `<option value="${escapeHtml(o.name)}">`)
+    .join('');
+  window.__customerLookup = seen;
 }
 
 function nextSeq(){
@@ -490,6 +507,20 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
   saveBtn.textContent = 'Saving...';
 
   try{
+    if(!editingId){
+      // Warn if this order's date has already been closed for the day
+      try{
+        const checkRes = await fetch(`${DAY_CLOSE_URL}?close_date=eq.${entry.date}&select=close_date`, { headers: HEADERS });
+        if(checkRes.ok){
+          const already = await checkRes.json();
+          if(already.length){
+            const proceed = confirm(`${entry.date} has already been closed for the day. Add this order anyway? (This won't update the closed totals automatically — you'll need to reopen and re-close that day if you want the record updated.)`);
+            if(!proceed){ saveBtn.disabled = false; saveBtn.textContent = 'Save order'; return; }
+          }
+        }
+      } catch(e){ /* if check fails, don't block saving */ }
+    }
+
     if(editingId){
       const res = await fetch(`${REST_URL}?id=eq.${editingId}`, {
         method: 'PATCH',
@@ -568,6 +599,7 @@ function renderList(){
         <div><span>Balance</span>${fmtMoney(balance)}</div>
       </div>
       <div class="order-actions">
+        <button data-action="whatsapp" data-id="${o.id}">📤 Share</button>
         <button data-action="edit" data-id="${o.id}">Edit</button>
         <button data-action="delete" data-id="${o.id}" class="danger">Delete</button>
       </div>
@@ -589,7 +621,31 @@ document.getElementById('ordersList').addEventListener('click', async (e)=>{
   const order = orders.find(o=>String(o.id)===String(id));
   if(!order) return;
 
-  if(btn.dataset.action==='delete'){
+  if(btn.dataset.action==='whatsapp'){
+    const balance = (order.total||0) - (order.paid||0);
+    const lines = [
+      `*Tiana Kitchen — Order ${order.order_id||''}*`,
+      ``,
+      `Customer: ${order.name}`,
+      order.date ? `Date: ${order.date}` : null,
+      order.address ? `Delivery: ${order.address}` : null,
+      order.details ? `Order: ${order.details}` : null,
+      ``,
+      `Total: ${fmtMoney(order.total)}`,
+      `Paid: ${fmtMoney(order.paid)}`,
+      `Balance: ${fmtMoney(balance)}`,
+      `Status: ${order.status}`,
+      order.notes ? `Note: ${order.notes}` : null
+    ].filter(Boolean).join('\n');
+
+    const phoneDigits = (order.phone||'').replace(/[^0-9]/g,'');
+    // Nigerian numbers starting with 0 need the country code for wa.me links
+    const waPhone = phoneDigits.startsWith('0') ? '234' + phoneDigits.slice(1) : phoneDigits;
+    const url = waPhone
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(lines)}`
+      : `https://wa.me/?text=${encodeURIComponent(lines)}`;
+    window.open(url, '_blank');
+  } else if(btn.dataset.action==='delete'){
     if(confirm('Delete this order? This cannot be undone.')){
       try{
         const res = await fetch(`${REST_URL}?id=eq.${id}`, { method:'DELETE', headers: HEADERS });
@@ -641,6 +697,18 @@ document.getElementById('exportBtn').addEventListener('click', ()=>{
 // init
 document.getElementById('f-date').value = new Date().toISOString().slice(0,10);
 fetchOrders();
+
+// Auto-fill phone & address when a returning customer's name is typed/selected
+document.getElementById('f-name').addEventListener('input', (e)=>{
+  const key = e.target.value.trim().toLowerCase();
+  const lookup = window.__customerLookup;
+  if(!lookup || !lookup.has(key)) return;
+  const match = lookup.get(key);
+  const phoneField = document.getElementById('f-phone');
+  const addrField = document.getElementById('f-address');
+  if(!phoneField.value) phoneField.value = match.phone||'';
+  if(!addrField.value) addrField.value = match.address||'';
+});
 
 // Refresh whenever the app regains focus (e.g. reopened after being backgrounded)
 window.addEventListener('focus', ()=>{
@@ -750,7 +818,12 @@ document.getElementById('closeDayBtn').addEventListener('click', async ()=>{
       })
     });
     if(!res.ok) throw new Error('close failed: ' + res.status);
-    showToast('Day closed');
+    showToast('Day closed ✅');
+
+    // Flip to the next day, like turning to a fresh page in a physical order book
+    const nextDay = new Date(date + 'T00:00:00');
+    nextDay.setDate(nextDay.getDate() + 1);
+    document.getElementById('close-date').value = nextDay.toISOString().slice(0,10);
     loadDayClose();
   } catch(err){
     console.error(err);
