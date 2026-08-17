@@ -151,6 +151,28 @@
   .search{
     margin-bottom:12px;
   }
+  .filter-row{
+    display:flex;
+    gap:8px;
+    margin-bottom:14px;
+    overflow-x:auto;
+  }
+  .filter-chip{
+    flex-shrink:0;
+    padding:7px 14px;
+    border-radius:20px;
+    font-size:12px;
+    font-weight:700;
+    border:1px solid var(--line);
+    background:var(--card);
+    color:var(--muted);
+    cursor:pointer;
+  }
+  .filter-chip.active{
+    background:var(--ink);
+    color:var(--paper);
+    border-color:var(--ink);
+  }
   .order{
     background:var(--card);
     border:1px solid var(--line);
@@ -350,6 +372,12 @@
   <!-- ORDER LIST -->
   <section id="tab-list" class="hidden">
     <input type="text" class="search" id="searchBox" placeholder="Search by name, phone, or address...">
+    <div class="filter-row" id="filterRow">
+      <button class="filter-chip active" data-filter="All">All</button>
+      <button class="filter-chip" data-filter="Unpaid">Unpaid</button>
+      <button class="filter-chip" data-filter="Partial">Partial</button>
+      <button class="filter-chip" data-filter="Paid">Paid</button>
+    </div>
     <div id="ordersList"></div>
     <div class="empty hidden" id="emptyState">
       <b>No orders yet</b>
@@ -550,14 +578,17 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
   }
 });
 
+let activeFilter = 'All';
+
 function renderList(){
   document.getElementById('orderCount').textContent = orders.length + (orders.length===1?' order':' orders');
   const q = document.getElementById('searchBox').value.trim().toLowerCase();
-  const filtered = q ? orders.filter(o=>
+  let filtered = activeFilter === 'All' ? orders : orders.filter(o => o.status === activeFilter);
+  filtered = q ? filtered.filter(o=>
     (o.name||'').toLowerCase().includes(q) ||
     (o.phone||'').toLowerCase().includes(q) ||
     (o.address||'').toLowerCase().includes(q)
-  ) : orders;
+  ) : filtered;
 
   const list = document.getElementById('ordersList');
   const empty = document.getElementById('emptyState');
@@ -675,6 +706,15 @@ document.getElementById('ordersList').addEventListener('click', async (e)=>{
 });
 
 document.getElementById('searchBox').addEventListener('input', renderList);
+
+document.getElementById('filterRow').addEventListener('click', (e)=>{
+  const chip = e.target.closest('.filter-chip');
+  if(!chip) return;
+  document.querySelectorAll('.filter-chip').forEach(c=>c.classList.remove('active'));
+  chip.classList.add('active');
+  activeFilter = chip.dataset.filter;
+  renderList();
+});
 
 document.getElementById('exportBtn').addEventListener('click', ()=>{
   if(!orders.length){ showToast('No orders to export'); return; }
