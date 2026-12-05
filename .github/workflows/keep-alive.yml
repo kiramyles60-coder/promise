@@ -1,17 +1,31 @@
-name: Keep Supabase Awake
+mkdir -p .github/workflows
+cat > .github/workflows/keepalive.yml << 'EOF'
+name: Supabase Keep-Alive
 
 on:
   schedule:
-    - cron: '0 8 */6 * *'
+    - cron: '0 6 */3 * *'   # every 3 days (Supabase pauses after 7 idle days)
   workflow_dispatch:
+
+permissions:
+  actions: write
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase
+      - name: Query Supabase (real DB read)
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          curl -s -o /dev/null -w "%{http_code}" \
-          "https://ayuurbekzabionaemtzz.supabase.co/rest/v1/orders?select=id&limit=1" \
-          -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF5dXVyYmVremFiaW9uYWVtdHp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMTc0NzEsImV4cCI6MjA5OTU5MzQ3MX0.8jIJLcBgbmAXJ1kMP5EOh4FBuMEZmvFg0i3ElJM8pbI" \
-          -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF5dXVyYmVremFiaW9uYWVtdHp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMTc0NzEsImV4cCI6MjA5OTU5MzQ3MX0.8jIJLcBgbmAXJ1kMP5EOh4FBuMEZmvFg0i3ElJM8pbI"
+          curl -fsS "$URL/rest/v1/orders?select=id&limit=1" \
+            -H "apikey: $KEY" \
+            -H "Authorization: Bearer $KEY"
+
+      - name: Stop GitHub disabling this schedule
+        uses: gautamkrishnar/keepalive-workflow@v2
+EOF
+git add .github/workflows/keepalive.yml
+git commit -m "Replace keep-alive workflow"
+git push
